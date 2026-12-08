@@ -1,0 +1,72 @@
+# One package per line. Debian 13 "trixie" (components: main contrib non-free non-free-firmware)
+# --- base system
+linux-image-amd64
+initramfs-tools
+systemd
+systemd-sysv
+systemd-timesyncd
+udev
+dbus
+dbus-user-session
+libpam-systemd
+polkitd
+sudo
+procps
+util-linux
+e2fsprogs
+dosfstools
+parted
+cloud-guest-utils
+kmod
+iproute2
+iputils-ping
+curl
+ca-certificates
+tzdata
+python3
+# --- graphics: Wayland compositor, status bar, on-screen keyboard
+sway
+swaybg
+waybar
+wvkbd
+dmz-cursor-theme
+fonts-noto-core
+fonts-noto-color-emoji
+fonts-dejavu-core
+xkb-data
+libgl1-mesa-dri
+libegl-mesa0
+libgbm1
+libgles2
+mesa-vulkan-drivers
+mesa-va-drivers
+intel-media-va-driver-non-free
+vainfo
+brightnessctl
+# --- browser
+chromium
+chromium-sandbox
+# --- audio
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+libspa-0.2-bluetooth
+pulseaudio-utils
+alsa-utils
+# --- networking
+network-manager
+wpasupplicant
+iw
+rfkill
+wireless-regdb
+bluez
+# --- firmware / microcode
+firmware-linux
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
+firmware-misc-nonfree
+amd64-microcode
+intel-microcode

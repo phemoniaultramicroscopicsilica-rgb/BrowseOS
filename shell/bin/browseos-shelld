@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""browseos-shelld: local control daemon + web UI server for the BrowseOS shell.
+
+Listens on 127.0.0.1 only. Every /api request needs the per-boot token that is embedded in the
+served HTML pages, a matching Host header, and (for POST) a same-origin Origin header. That
+blocks other websites open in the browser from driving it (CSRF / DNS rebinding).
+"""
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("BROWSEOS_PORT", "8787"))
+WEB = Path(os.environ.get("BROWSEOS_WEB", "/usr/share/browseos/web"))
+STATE_DIR = Path(os.environ.get("BROWSEOS_STATE", str(Path.home() / ".config" / "browseos")))
+STATE_FILE = STATE_DIR / "state.json"
+TOKEN = secrets.token_urlsafe(24)
+ORIGIN = f"http://{HOST}:{PORT}"
+VIEWS = {"", "home", "quick", "launcher", "settings"}
+VERSION = "0.1.0"
+
+APPS = {
+    "browser": ["chromium"],
+    "downloads": ["chromium", "chrome://downloads"],
+    "history": ["chromium", "chrome://history"],
+    "bookmarks": ["chromium", "chrome://bookmarks"],
+    "browser-settings": ["chromium", "chrome://settings"],
+    "diagnostics": ["chromium", f"{ORIGIN}/diag"],
+    "youtube": ["chromium", "https://www.youtube.com"],
+}
+
+
+class ApiError(Exception):
+    def __init__(self, message, code=400):
+        super().__init__(message)
+        self.code = code
+
+
+def run(cmd, timeout=10, stdin=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=stdin)
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except FileNotFoundError:
+        return 127, "", f"{cmd[0]}: not found"
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+
+
+_SPLIT = re.compile(r"(?<!\\):")
+
+
+def terse(line):
+    """Split one line of `nmcli -t` output on unescaped colons."""
+    return [f.replace("\\:", ":").replace("\\\\", "\\") for f in _SPLIT.split(line)]
+
+
+def load_state():
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def save_state(state):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(STATE_FILE)
+
+
+# ------------------------------------------------------------------ status collectors
+def net_status():
+    info = {"wifi": None, "ethernet": False, "online": False, "ip": None, "wifi_present": False}
+    _, out, _ = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
+    for line in out.splitlines():
+        d, t, s, c = (terse(line) + ["", "", "", ""])[:4]
+        if t == "wifi":
+            info["wifi_present"] = True
+            if s == "connected":
+                info["wifi"] = {"ssid": c, "signal": None}
+        if t == "ethernet" and s == "connected":
+            info["ethernet"] = True
+    if info["wifi"]:
+        _, out, _ = run(["nmcli", "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list"])
+        for line in out.splitlines():
+            f = terse(line)
+            if f and f[0] == "*" and len(f) > 1 and f[1].isdigit():
+                info["wifi"]["signal"] = int(f[1])
+                break
+    _, out, _ = run(["nmcli", "-g", "CONNECTIVITY", "general"])
+    info["online"] = out.strip() == "full"
+    _, out, _ = run(["hostname", "-I"])
+    ips = out.split()
+    info["ip"] = ips[0] if ips else None
+    return info
+
+
+def battery():
+    for p in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        try:
+            return {"percent": int((p / "capacity").read_text()), "status": (p / "status").read_text().strip()}
+        except Exception:
+            continue
+    return None
+
+
+def volume():
+    rc, out, _ = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    m = re.search(r"Volume:\s*([\d.]+)", out)
+    if rc != 0 or not m:
+        return None
+    return {"percent": round(float(m.group(1)) * 100), "muted": "[MUTED]" in out}
+
+
+def brightness():
+    rc, out, _ = run(["brightnessctl", "-m"])
+    if rc != 0 or not out.strip():
+        return None
+    parts = out.strip().splitlines()[0].split(",")
+    try:
+        return {"percent": int(parts[3].rstrip("%"))}
+    except Exception:
+        return None
+
+
+def bluetooth():
+    rc, out, _ = run(["bluetoothctl", "show"])
+    if rc != 0 or "Powered:" not in out:
+        return {"available": False, "on": False}
+    return {"available": True, "on": "Powered: yes" in out}
+
+
+def status():
+    st = load_state()
+    return {
+        "time": None,
+        "theme": st.get("theme", "dark"),
+        "network": net_status(),
+        "battery": battery(),
+        "volume": volume(),
+        "brightness": brightness(),
+        "bluetooth": bluetooth(),
+        "hostname": os.uname().nodename,
+        "version": VERSION,
+    }
+
+
+# ------------------------------------------------------------------ actions
+def need_str(d, key, maxlen):
+    v = d.get(key)
+    if not isinstance(v, str) or not v or len(v) > maxlen or "\x00" in v:
+        raise ApiError(f"Invalid {key}")
+    return v
+
+
+def need_int(d, key, lo, hi):
+    v = d.get(key)
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise ApiError(f"Invalid {key}")
+    return v
+
+
+def wifi_scan():
+    rc, out, err = run(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"], timeout=25)
+    if rc != 0:
+        raise ApiError(err.strip() or "Wi-Fi scan failed", 502)
+    _, known_out, _ = run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"])
+    known = {terse(l)[0] for l in known_out.splitlines() if len(terse(l)) > 1 and terse(l)[1] == "802-11-wireless"}
+    best = {}
+    for line in out.splitlines():
+        f = (terse(line) + ["", "", "", ""])[:4]
+        use, ssid, sig, sec = f
+        if not ssid:
+            continue
+        sig = int(sig) if sig.isdigit() else 0
+        entry = {"ssid": ssid, "signal": sig, "secure": sec not in ("", "--"), "active": use == "*", "known": ssid in known}
+        old = best.get(ssid)
+        if old is None or entry["active"] or (not old["active"] and sig > old["signal"]):
+            best[ssid] = entry
+    return {"networks": sorted(best.values(), key=lambda e: (not e["active"], -e["signal"]))}
+
+
+def wifi_connect(d):
+    ssid = need_str(d, "ssid", 32)
+    if ssid.startswith("-"):
+        raise ApiError("Invalid SSID")
+    pw = d.get("password")
+    if pw:
+        if not isinstance(pw, str) or not (8 <= len(pw) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", pw)):
+            raise ApiError("Wi-Fi passwords are 8 to 63 characters")
+        cmd = ["nmcli", "device", "wifi", "connect", ssid, "password", pw]
+    else:
+        known = {terse(l)[0] for l in run(["nmcli", "-t", "-f", "NAME", "connection", "show"])[1].splitlines()}
+        cmd = ["nmcli", "connection", "up", "id", ssid] if ssid in known else ["nmcli", "device", "wifi", "connect", ssid]
+    rc, out, err = run(cmd, timeout=60)
+    if rc != 0:
+        raise ApiError((err or out).strip().splitlines()[-1] if (err or out).strip() else "Could not connect", 502)
+    return {"connected": ssid}
+
+
+def wifi_disconnect():
+    _, out, _ = run(["nmcli", "-t", "-f", "DEVICE,TYPE", "device"])
+    for line in out.splitlines():
+        f = terse(line)
+        if len(f) > 1 and f[1] == "wifi":
+            rc, _, err = run(["nmcli", "device", "disconnect", f[0]])
+            if rc != 0:
+                raise ApiError(err.strip() or "Could not disconnect", 502)
+            return {"ok": True}
+    raise ApiError("No Wi-Fi adapter found", 404)
+
+
+def wifi_forget(d):
+    ssid = need_str(d, "ssid", 32)
+    rc, _, err = run(["nmcli", "connection", "delete", "id", ssid])
+    if rc != 0:
+        raise ApiError(err.strip() or "Network is not saved", 404)
+    return {"ok": True}
+
+
+def audio_sinks():
+    rc, out, err = run(["pactl", "-f", "json", "list", "sinks"])
+    if rc != 0:
+        raise ApiError(err.strip() or "Audio server not running", 502)
+    default = run(["pactl", "get-default-sink"])[1].strip()
+    sinks = [{"name": s.get("name"), "description": s.get("description") or s.get("name"), "default": s.get("name") == default}
+             for s in json.loads(out)]
+    return {"sinks": sinks}
+
+
+def set_default_sink(d):
+    name = need_str(d, "name", 256)
+    if not any(s["name"] == name for s in audio_sinks()["sinks"]):
+        raise ApiError("Unknown audio device", 404)
+    rc, _, err = run(["pactl", "set-default-sink", name])
+    if rc != 0:
+        raise ApiError(err.strip() or "Could not switch audio output", 502)
+    return {"ok": True}
+
+
+def set_volume(d):
+    if d.get("mute") is True:
+        run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+    else:
+        v = need_int(d, "value", 0, 100)
+        run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+        rc, _, err = run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}"])
+        if rc != 0:
+            raise ApiError(err.strip() or "No audio output", 502)
+    return volume() or {}
+
+
+def set_brightness(d):
+    v = need_int(d, "value", 5, 100)
+    rc, _, err = run(["brightnessctl", "set", f"{v}%"])
+    if rc != 0:
+        raise ApiError(err.strip() or "No adjustable backlight on this device", 502)
+    return {"percent": v}
+
+
+def set_bluetooth(d):
+    on = d.get("on")
+    if not isinstance(on, bool):
+        raise ApiError("Invalid value")
+    if on:
+        run(["rfkill", "unblock", "bluetooth"])
+    rc, _, err = run(["bluetoothctl", "power", "on" if on else "off"])
+    if rc != 0:
+        raise ApiError(err.strip() or "No Bluetooth adapter", 502)
+    return bluetooth()
+
+
+def set_theme(d):
+    theme = d.get("theme")
+    if theme not in ("dark", "light"):
+        raise ApiError("Invalid theme")
+    st = load_state()
+    st["theme"] = theme
+    save_state(st)
+    gtk = Path.home() / ".config" / "gtk-3.0"
+    gtk.mkdir(parents=True, exist_ok=True)
+    (gtk / "settings.ini").write_text(f"[Settings]\ngtk-application-prefer-dark-theme={1 if theme == 'dark' else 0}\n")
+    rc, _, _ = run(["sudo", "-n", "/usr/local/sbin/browseos-priv", "theme", theme])
+    return {"theme": theme, "browser_policy_applied": rc == 0}
+
+
+def launch(d):
+    app = d.get("app")
+    if app not in APPS:
+        raise ApiError("Unknown app", 404)
+    subprocess.Popen(APPS[app], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True}
+
+
+def panel_close():
+    run(["pkill", "-f", "--", "--class=browseos-panel"])
+    try:
+        (Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "browseos-panel.view").unlink()
+    except FileNotFoundError:
+        pass
+    return {"ok": True}
+
+
+def panel_open(d):
+    view = d.get("view")
+    if view not in ("quick", "launcher", "settings"):
+        raise ApiError("Unknown view")
+    subprocess.Popen(["browseos-panel", view], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True}
+
+
+def keyboard_toggle():
+    run(["pkill", "-RTMIN", "wvkbd-mobintl"])
+    return {"ok": True}
+
+
+def power(d):
+    action = d.get("action")
+    if action not in ("poweroff", "reboot"):
+        raise ApiError("Invalid action")
+    subprocess.Popen(["systemctl", action], start_new_session=True)
+    return {"ok": True}
+
+
+GET_ROUTES = {
+    "/api/ping": lambda: {"ok": True, "version": VERSION},
+    "/api/status": status,
+    "/api/wifi/scan": wifi_scan,
+    "/api/audio/sinks": audio_sinks,
+}
+POST_ROUTES = {
+    "/api/wifi/connect": wifi_connect,
+    "/api/wifi/disconnect": lambda d: wifi_disconnect(),
+    "/api/wifi/forget": wifi_forget,
+    "/api/audio/default": set_default_sink,
+    "/api/volume": set_volume,
+    "/api/brightness": set_brightness,
+    "/api/bluetooth": set_bluetooth,
+    "/api/theme": set_theme,
+    "/api/launch": launch,
+    "/api/panel/open": panel_open,
+    "/api/panel/close": lambda d: panel_close(),
+    "/api/keyboard": lambda d: keyboard_toggle(),
+    "/api/power": power,
+}
+
+CTYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".html": "text/html; charset=utf-8"}
+CSP_UI = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+          "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CSP_DIAG = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; media-src 'self' blob:; "
+            "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BrowseOSShell"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code, body, ctype="application/json", csp=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body)
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if csp:
+            self.send_header("Content-Security-Policy", csp)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self, post):
+        if self.headers.get("Host") != f"{HOST}:{PORT}":
+            raise ApiError("Bad host", 403)
+        if not secrets.compare_digest(self.headers.get("X-BrowseOS-Token", ""), TOKEN):
+            raise ApiError("Bad token", 403)
+        origin = self.headers.get("Origin")
+        if origin and origin != ORIGIN:
+            raise ApiError("Bad origin", 403)
+
+    def _serve_file(self, path, csp, subst=None):
+        try:
+            text = path.read_bytes()
+        except OSError:
+            return self._send(404, {"error": "Not found"})
+        if subst:
+            text = text.replace(b"__TOKEN__", TOKEN.encode())
+        self._send(200, text, CTYPES.get(path.suffix, "application/octet-stream"), csp)
+
+    def do_GET(self):
+        if self.headers.get("Host") != f"{HOST}:{PORT}":
+            return self._send(403, {"error": "Bad host"})
+        path = urlsplit(self.path).path
+        try:
+            if path.startswith("/api/"):
+                if path != "/api/ping":
+                    self._guard(False)
+                fn = GET_ROUTES.get(path)
+                if not fn:
+                    raise ApiError("Not found", 404)
+                return self._send(200, fn())
+            if path.strip("/") in VIEWS:
+                return self._serve_file(WEB / "index.html", CSP_UI, subst=True)
+            if path == "/diag":
+                return self._serve_file(WEB / "diag.html", CSP_DIAG)
+            m = re.fullmatch(r"/static/([A-Za-z0-9._-]+)", path)
+            if m:
+                return self._serve_file(WEB / "static" / m.group(1), CSP_DIAG if m.group(1) == "diag.js" else CSP_UI)
+            raise ApiError("Not found", 404)
+        except ApiError as e:
+            self._send(e.code, {"error": str(e)})
+        except Exception as e:  # never crash the server on a bad request
+            self._send(500, {"error": f"Internal error: {type(e).__name__}"})
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        try:
+            self._guard(True)
+            fn = POST_ROUTES.get(path)
+            if not fn:
+                raise ApiError("Not found", 404)
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                raise ApiError("Content-Type must be application/json", 415)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 4096:
+                raise ApiError("Request too large", 413)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ApiError("Expected a JSON object")
+            self._send(200, fn(body))
+        except ApiError as e:
+            self._send(e.code, {"error": str(e)})
+        except (ValueError, json.JSONDecodeError):
+            self._send(400, {"error": "Invalid JSON"})
+        except Exception as e:
+            self._send(500, {"error": f"Internal error: {type(e).__name__}"})
+
+
+def main():
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

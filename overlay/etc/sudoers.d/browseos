@@ -1,0 +1,1 @@
+browseos ALL=(root) NOPASSWD: /usr/local/sbin/browseos-priv

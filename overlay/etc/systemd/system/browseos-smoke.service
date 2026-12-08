@@ -1,0 +1,12 @@
+[Unit]
+Description=BrowseOS boot smoke test
+ConditionKernelCommandLine=browseos.smoke
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/browseos-smoke
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+* { font-family: "Noto Sans", sans-serif; font-size: 14px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #0f1b2d; color: #e6edf5; }
+#custom-apps, #custom-keyboard, #custom-quick, #network, #pulseaudio, #battery, #clock {
+    padding: 0 14px; margin: 5px 3px; border-radius: 16px; background: #182a42;
+}
+#custom-apps:hover, #custom-keyboard:hover, #custom-quick:hover { background: #24406a; }
+#clock { background: transparent; font-weight: 600; font-size: 15px; }
+#network.disconnected, #pulseaudio.muted { color: #ffb454; }
+#battery.warning { color: #ffb454; }
+#battery.critical { color: #ff6b6b; }

@@ -1,0 +1,17 @@
+{
+  "HomepageLocation": "http://127.0.0.1:8787/home",
+  "HomepageIsNewTabPage": false,
+  "NewTabPageLocation": "http://127.0.0.1:8787/home",
+  "ShowHomeButton": true,
+  "RestoreOnStartup": 1,
+  "BookmarkBarEnabled": true,
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "BrowserSignin": 0,
+  "PromotionalTabsEnabled": false,
+  "DownloadDirectory": "/home/browseos/Downloads",
+  "PromptForDownloadLocation": false,
+  "DefaultSearchProviderEnabled": true,
+  "DefaultSearchProviderName": "DuckDuckGo",
+  "DefaultSearchProviderSearchURL": "https://duckduckgo.com/?q={searchTerms}"
+}

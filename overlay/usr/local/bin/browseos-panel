@@ -1,0 +1,15 @@
+#!/bin/sh
+# Opens (or toggles) a shell panel window: quick | launcher | settings
+view="${1:-quick}"
+case "$view" in quick|launcher|settings) ;; *) echo "usage: browseos-panel quick|launcher|settings" >&2; exit 2;; esac
+f="${XDG_RUNTIME_DIR:-/tmp}/browseos-panel.view"
+if pgrep -f -- '--class=browseos-panel' >/dev/null 2>&1; then
+    last="$(cat "$f" 2>/dev/null || true)"
+    pkill -f -- '--class=browseos-panel'
+    rm -f "$f"
+    [ "$last" = "$view" ] && exit 0
+    sleep 0.4
+fi
+echo "$view" > "$f"
+exec chromium --user-data-dir="$HOME/.cache/browseos-panel" --class=browseos-panel \
+    --no-first-run --app="http://127.0.0.1:8787/$view"

@@ -1,0 +1,7 @@
+# BrowseOS Chromium flags (sourced by /usr/bin/chromium)
+FLAGS="--ozone-platform=wayland --enable-wayland-ime --top-chrome-touch-ui=enabled --touch-events=enabled --enable-pinch"
+FLAGS="$FLAGS --no-first-run --no-default-browser-check --password-store=basic --enable-gpu-rasterization --enable-zero-copy"
+FLAGS="$FLAGS --enable-features=VaapiVideoDecoder,VaapiVideoEncoder,VaapiIgnoreDriverChecks,AcceleratedVideoDecodeLinuxGL,TouchpadOverscrollHistoryNavigation"
+FLAGS="$FLAGS --disable-features=Translate"
+if [ -n "${BROWSEOS_SAFEGFX:-}" ]; then FLAGS="$FLAGS --disable-gpu"; fi
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS $FLAGS"

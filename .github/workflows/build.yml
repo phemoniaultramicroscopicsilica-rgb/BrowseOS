@@ -1,0 +1,17 @@
+name: build
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-pc-bin grub-efi-amd64-bin
+      - run: |
+          chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
+          chmod 440 overlay/etc/sudoers.d/browseos
+      - run: sudo ./build.sh
+      - run: sudo xz -T0 out/browseos.img
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browseos-img
+          path: out/browseos.img.xz

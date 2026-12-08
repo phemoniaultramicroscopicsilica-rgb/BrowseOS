@@ -1,0 +1,23 @@
+#!/bin/sh
+# Boot smoke test. Only runs when the kernel command line has "browseos.smoke".
+# Prints BROWSEOS-SMOKE lines on the console, then powers off.
+fail=0
+check() {
+    name="$1"; shift; i=0
+    while [ "$i" -lt 150 ]; do
+        if "$@" >/dev/null 2>&1; then echo "BROWSEOS-SMOKE PASS $name"; return; fi
+        i=$((i+1)); sleep 1
+    done
+    echo "BROWSEOS-SMOKE FAIL $name"; fail=1
+}
+check networkmanager systemctl is-active --quiet NetworkManager
+check sway          pgrep -x sway
+check waybar        pgrep -x waybar
+check shell-daemon  pgrep -f browseos-shelld
+check shell-http    curl -fsS http://127.0.0.1:8787/api/ping
+check chromium      pgrep -x chromium
+check pipewire      pgrep -x pipewire
+check dns           getent hosts deb.debian.org
+if [ "$fail" = 0 ]; then echo "BROWSEOS-SMOKE RESULT PASS"; else echo "BROWSEOS-SMOKE RESULT FAIL"; fi
+sleep 2
+systemctl poweroff

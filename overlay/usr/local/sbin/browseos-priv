@@ -1,0 +1,14 @@
+#!/bin/sh
+# Tiny privileged helper called through sudo by browseos-shelld. Validates every argument.
+set -eu
+case "${1:-}" in
+  theme)
+    case "${2:-}" in dark|light) v="$2";; *) echo "bad theme" >&2; exit 2;; esac
+    d=/etc/chromium/policies/managed
+    mkdir -p "$d"
+    printf '{"BrowserColorScheme": "%s"}\n' "$v" > "$d/theme.json.tmp"
+    chmod 644 "$d/theme.json.tmp"
+    mv "$d/theme.json.tmp" "$d/theme.json"
+    ;;
+  *) echo "usage: browseos-priv theme dark|light" >&2; exit 2;;
+esac

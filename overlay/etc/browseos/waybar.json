@@ -1,0 +1,22 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 40,
+  "spacing": 6,
+  "modules-left": ["custom/apps", "custom/keyboard"],
+  "modules-center": ["clock"],
+  "modules-right": ["network", "pulseaudio", "battery", "custom/quick"],
+  "custom/apps":     { "format": "Apps",     "on-click": "browseos-panel launcher", "tooltip": false },
+  "custom/keyboard": { "format": "Keyboard", "on-click": "pkill -RTMIN wvkbd-mobintl", "tooltip": false },
+  "custom/quick":    { "format": "Quick settings", "on-click": "browseos-panel quick", "tooltip": false },
+  "clock":   { "format": "{:%H:%M   %a %d %b}", "tooltip": false },
+  "network": {
+    "format-wifi": "Wi-Fi {signalStrength}%",
+    "format-ethernet": "Ethernet",
+    "format-disconnected": "Offline",
+    "on-click": "browseos-panel settings",
+    "tooltip": false
+  },
+  "pulseaudio": { "format": "Volume {volume}%", "format-muted": "Muted", "on-click": "browseos-panel quick", "tooltip": false },
+  "battery": { "format": "Battery {capacity}%", "format-charging": "Charging {capacity}%", "states": { "warning": 20, "critical": 10 }, "tooltip": false }
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Grow root filesystem on first boot
+ConditionPathExists=!/var/lib/browseos-growroot.done
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/browseos-growroot
+
+[Install]
+WantedBy=multi-user.target

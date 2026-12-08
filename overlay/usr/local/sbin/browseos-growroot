@@ -1,0 +1,9 @@
+#!/bin/sh
+# First boot: grow the root partition and filesystem to fill the disk, then never run again.
+set -eu
+src="$(findmnt -n -o SOURCE /)"
+disk="/dev/$(lsblk -no PKNAME "$src")"
+part="$(cat "/sys/class/block/$(basename "$src")/partition")"
+growpart "$disk" "$part" || true
+resize2fs "$src"
+touch /var/lib/browseos-growroot.done

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts the Wayland session. Runs as user "browseos" from the tty1 autologin.
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+export XCURSOR_THEME=DMZ-White
+export XCURSOR_SIZE=32
+export MOZ_ENABLE_WAYLAND=1
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+if grep -qw browseos.safegfx /proc/cmdline; then
+    # Software rendering fallback (VMs without GL, broken GPU drivers)
+    export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 BROWSEOS_SAFEGFX=1
+fi
+mkdir -p "$HOME/.config/browseos" "$HOME/Downloads"
+exec sway --config /etc/browseos/sway.conf >"$HOME/.cache/sway.log" 2>&1
