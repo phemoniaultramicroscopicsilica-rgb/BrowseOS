@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64-bin qemu-user-static binfmt-support
+      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64 qemu-user-static binfmt-support
       - run: |
           chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
           chmod 440 overlay/etc/sudoers.d/browseos
