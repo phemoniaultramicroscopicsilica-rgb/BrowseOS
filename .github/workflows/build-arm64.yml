@@ -1,17 +1,62 @@
+
 name: build-arm64
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64 qemu-user-static binfmt-support
-      - run: |
-          chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enable ARM64 architecture and universe
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo add-apt-repository -y universe
+          sudo apt-get update
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get install -y \
+            mmdebstrap \
+            parted \
+            rsync \
+            dosfstools \
+            e2fsprogs \
+            grub-efi-arm64-bin:arm64 \
+            qemu-user-static \
+            binfmt-support \
+            xz-utils
+
+      - name: Prepare scripts
+        run: |
+          chmod +x build.sh
+          chmod +x scripts/*.sh
+          chmod +x shell/bin/browseos-shelld
+          chmod +x overlay/usr/local/bin/*
+          chmod +x overlay/usr/local/sbin/*
           chmod 440 overlay/etc/sudoers.d/browseos
-      - run: sudo ARCH=arm64 ./build.sh
-      - run: sudo xz -T0 out/browseos-arm64.img
-      - uses: actions/upload-artifact@v4
+
+      - name: Build BrowseOS
+        run: |
+          sudo ARCH=arm64 ./build.sh
+
+      - name: Compress image
+        run: |
+          xz -T0 out/browseos-arm64.img
+
+      - name: Upload ARM64 image
+        uses: actions/upload-artifact@v4
         with:
           name: browseos-arm64-img
           path: out/browseos-arm64.img.xz
+          if-no-files-found: error
+          compression-level: 0
+
+
