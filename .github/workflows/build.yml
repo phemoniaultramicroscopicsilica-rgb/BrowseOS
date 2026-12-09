@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-pc-bin grub-efi-amd64-bin
+      - run: sudo dpkg --remove-architecture arm64 || true; sudo apt-get update || true;  sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-pc-bin grub-efi-amd64-bin
       - run: |
           chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
           chmod 440 overlay/etc/sudoers.d/browseos
