@@ -2,14 +2,13 @@ name: build-arm64
 on: workflow_dispatch
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
         run: |
-          sudo dpkg --remove-architecture arm64 || true
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64-bin qemu-user-static binfmt-support
+          sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64-bin
       - name: Build image
         run: |
           chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
