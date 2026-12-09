@@ -47,7 +47,7 @@ if [ -n "$KERNEL_DEBS" ]; then PKGS="$(echo "$PKGS" | grep -vxE 'linux-image-(am
 PKGS="$(echo "$PKGS" | tr '\n' ',' | sed 's/,$//')"
 
 echo "==> [1/3] Building root filesystem ($SUITE)"
-mmdebstrap --variant=minbase --architectures="$ARCH" \
+mmdebstrap --keyring=/usr/share/keyrings/debian-archive-keyring.gpg --variant=minbase --architectures="$ARCH" \
     --components="main contrib non-free non-free-firmware" \
     --aptopt='APT::Install-Recommends "false"' \
     --include="$PKGS" \

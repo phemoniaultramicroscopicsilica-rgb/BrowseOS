@@ -8,7 +8,13 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64-bin
+          sudo apt-get install -y mmdebstrap parted rsync dosfstools e2fsprogs grub-efi-arm64-bin debian-archive-keyring curl
+      - name: Newest Debian archive keyring
+        run: |
+          cd /tmp
+          f=$(curl -fs http://deb.debian.org/debian/pool/main/d/debian-archive-keyring/ | grep -o 'debian-archive-keyring_[0-9.]*_all\.deb' | sort -uV | tail -1)
+          curl -fsO "http://deb.debian.org/debian/pool/main/d/debian-archive-keyring/$f"
+          sudo dpkg -i "$f"
       - name: Build image
         run: |
           chmod +x build.sh scripts/*.sh shell/bin/browseos-shelld overlay/usr/local/bin/* overlay/usr/local/sbin/*
